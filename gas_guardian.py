@@ -543,3 +543,261 @@ class GasGuardianApp:
                 "STATUS": status
             })
             self.csv_file.flush()
+
+    # ── Obtener ubicación por IP ───────────────────────────────────
+    def _fetch_location(self, lbl_coords, lbl_maps, btn_maps):
+        try:
+            import urllib.request, json
+            with urllib.request.urlopen(
+                "http://ip-api.com/json/?fields=lat,lon,city,regionName,country",
+                timeout=5
+            ) as r:
+                data = json.loads(r.read())
+            lat  = data.get("lat", 0)
+            lon  = data.get("lon", 0)
+            city = data.get("city", "")
+            region = data.get("regionName", "")
+            coords_text = f"{lat:.5f}, {lon:.5f}"
+            place_text  = f"{city}, {region}"
+            maps_url    = f"https://www.google.com/maps?q={lat},{lon}"
+
+            def update():
+                lbl_coords.config(text=coords_text)
+                lbl_maps.config(text=f"📍 {place_text}")
+                btn_maps.config(
+                    state="normal",
+                    command=lambda: __import__("webbrowser").open(maps_url)
+                )
+            lbl_coords.after(0, update)
+        except Exception:
+            lbl_coords.after(0, lambda: lbl_coords.config(
+                text="No se pudo obtener ubicación"
+            ))
+
+    # ── Ventana de emergencia ─────────────────────────────────────
+    def _show_emergency(self, auto=False):
+        if self.emergency_win and tk.Toplevel.winfo_exists(self.emergency_win):
+            self.emergency_win.lift()
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title("EMERGENCIA")
+        win.configure(bg=DANG_C)
+        win.geometry("480x460")
+        win.resizable(False, False)
+        win.grab_set()
+        self.emergency_win = win
+
+        tk.Label(win, text="🚨", font=("Helvetica", 48),
+                 bg=DANG_C, fg="white").pack(pady=(20, 2))
+        tk.Label(win, text="ALERTA DE EMERGENCIA",
+                 font=("Helvetica", 20, "bold"),
+                 bg=DANG_C, fg="white").pack()
+        tk.Label(win,
+                 text="Se ha detectado un nivel peligroso\nde monóxido de carbono (CO).",
+                 font=("Helvetica", 11),
+                 bg=DANG_C, fg="white", justify="center").pack(pady=(6, 0))
+
+        loc_frame = tk.Frame(win, bg="#991B1B", padx=16, pady=10)
+        loc_frame.pack(fill="x", padx=24, pady=(12, 0))
+        tk.Label(loc_frame, text="📡  Tu ubicación aproximada",
+                 font=("Helvetica", 9, "bold"),
+                 bg="#991B1B", fg="#FCA5A5").pack(anchor="w")
+        lbl_coords = tk.Label(loc_frame, text="Obteniendo coordenadas...",
+                              font=("Courier", 11, "bold"),
+                              bg="#991B1B", fg="white")
+        lbl_coords.pack(anchor="w", pady=(2, 0))
+        lbl_maps = tk.Label(loc_frame, text="",
+                            font=("Helvetica", 9),
+                            bg="#991B1B", fg="#FCA5A5")
+        lbl_maps.pack(anchor="w")
+        btn_maps = tk.Button(loc_frame,
+                             text="Abrir en Google Maps →",
+                             state="disabled",
+                             bg="#7F1D1D", fg="white",
+                             font=("Helvetica", 9, "bold"),
+                             relief="flat", bd=0,
+                             padx=10, pady=5, cursor="hand2")
+        btn_maps.pack(anchor="w", pady=(6, 0))
+        threading.Thread(
+            target=self._fetch_location,
+            args=(lbl_coords, lbl_maps, btn_maps),
+            daemon=True
+        ).start()
+
+        inst_frame = tk.Frame(win, bg="#C41E1E", padx=20, pady=10)
+        inst_frame.pack(fill="x", padx=24, pady=10)
+        for line in [
+            "1. Sal del lugar inmediatamente.",
+            "2. No enciendas ningún aparato eléctrico.",
+            "3. Llama al 112 (Europa) o 911 (América).",
+            "4. No vuelvas hasta que los bomberos autoricen.",
+        ]:
+            tk.Label(inst_frame, text=line,
+                     font=("Helvetica", 10, "bold"),
+                     bg="#C41E1E", fg="white",
+                     anchor="w").pack(fill="x", pady=1)
+
+        tk.Label(win, text="☎ 112 / 911",
+                 font=("Helvetica", 20, "bold"),
+                 bg=DANG_C, fg="white").pack(pady=(4, 0))
+        tk.Button(win, text="Entendido — Cerrar",
+                  command=win.destroy,
+                  bg="white", fg=DANG_C,
+                  font=("Helvetica", 11, "bold"),
+                  relief="flat", bd=0,
+                  padx=16, pady=8, cursor="hand2"
+                  ).pack(pady=(8, 16))
+
+    # ── Logging ───────────────────────────────────────────────────
+    def _toggle_logging(self):
+        if not self.logging_active:
+            filename = f"gas_guardian_{datetime.now():%Y%m%d_%H%M%S}.csv"
+            self.csv_file = open(filename, "w", newline="")
+            fieldnames = ["timestamp", "CO_RAW", "CO_PPM", "CO_AVG_PPM",
+                          "STATUS", "TEMP_DHT", "HUM_DHT",
+                          "MOTION", "ALARM", "LAT", "LON"]
+            self.csv_writer = __import__("csv").DictWriter(
+                self.csv_file, fieldnames=fieldnames, extrasaction="ignore"
+            )
+            self.csv_writer.writeheader()
+            self.logging_active = True
+            self.log_btn.config(text="⏹  Detener registro", bg=DANG_C)
+        else:
+            self.logging_active = False
+            if self.csv_file:
+                self.csv_file.close()
+                self.csv_file   = None
+                self.csv_writer = None
+            self.log_btn.config(text="⏺  Iniciar registro", bg=ACCENT)
+
+    def _export_csv(self):
+        if not incidents:
+            messagebox.showinfo("Exportar", "No hay incidentes registrados todavía.")
+            return
+        import csv as csv_mod
+        filename = f"incidentes_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        with open(filename, "w", newline="") as f:
+            writer = csv_mod.DictWriter(
+                f, fieldnames=["timestamp", "ppm", "status", "lat", "lon"]
+            )
+            writer.writeheader()
+            writer.writerows(incidents)
+        messagebox.showinfo("Exportar", f"Incidentes guardados en:\n{filename}")
+
+    def _quit(self):
+        self.stop_event.set()
+        if self.csv_file:
+            self.csv_file.close()
+        self.root.destroy()
+
+
+# ─────────────────────────────────────────────────────────────────
+# Pantalla de inicio
+# ─────────────────────────────────────────────────────────────────
+class LaunchScreen:
+    """Ventana de selección antes de abrir el dashboard principal."""
+
+    def __init__(self, root: tk.Tk):
+        self.root   = root
+        self.choice = None
+        self.port   = "COM6"
+
+        root.title("Gas Guardian — Inicio")
+        root.configure(bg=BG)
+        root.resizable(False, False)
+        root.geometry("460x560")
+        self._build()
+
+    def _build(self):
+        root = self.root
+
+        tk.Label(root, text="💨", font=("Helvetica", 28), bg=BG).pack(pady=(12, 0))
+        tk.Label(root, text="Gas Guardian",
+                 font=("Helvetica", 18, "bold"),
+                 bg=BG, fg=TEXT_DARK).pack()
+        tk.Label(root, text="Monitor de calidad del aire",
+                 font=("Helvetica", 11),
+                 bg=BG, fg=TEXT_MID).pack(pady=(2, 10))
+        tk.Frame(root, bg=CARD_BORDER, height=1).pack(fill="x", padx=32)
+
+        demo_f = tk.Frame(root, bg=CARD, bd=0,
+                          highlightthickness=1, highlightbackground=CARD_BORDER)
+        demo_f.pack(fill="x", padx=32, pady=(20, 8))
+        tk.Label(demo_f, text="🖥  Modo demo",
+                 font=("Helvetica", 13, "bold"),
+                 bg=CARD, fg=TEXT_DARK, anchor="w").pack(fill="x", padx=16, pady=(12, 2))
+        tk.Label(demo_f, text="Datos simulados — sin Arduino necesario",
+                 font=("Helvetica", 9),
+                 bg=CARD, fg=TEXT_LIGHT, anchor="w").pack(fill="x", padx=16, pady=(0, 12))
+        tk.Button(demo_f, text="Iniciar demo →",
+                  command=self._launch_demo,
+                  bg=ACCENT, fg="white",
+                  font=("Helvetica", 10, "bold"),
+                  relief="flat", bd=0,
+                  padx=14, pady=7, cursor="hand2",
+                  activebackground="#1D4ED8", activeforeground="white"
+                  ).pack(anchor="e", padx=16, pady=(0, 12))
+
+        ard_f = tk.Frame(root, bg=CARD, bd=0,
+                         highlightthickness=1, highlightbackground=CARD_BORDER)
+        ard_f.pack(fill="x", padx=32, pady=(0, 20))
+        tk.Label(ard_f, text="🔌  Conectar Arduino",
+                 font=("Helvetica", 13, "bold"),
+                 bg=CARD, fg=TEXT_DARK, anchor="w").pack(fill="x", padx=16, pady=(12, 2))
+        port_row = tk.Frame(ard_f, bg=CARD)
+        port_row.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(port_row, text="Puerto:",
+                 font=("Helvetica", 9),
+                 bg=CARD, fg=TEXT_MID).pack(side="left")
+        self.port_var = tk.StringVar(value="COM6")
+        tk.Entry(port_row, textvariable=self.port_var,
+                 font=("Helvetica", 10),
+                 width=14, relief="flat", bd=0,
+                 bg="#F3F4F6", fg=TEXT_DARK,
+                 highlightthickness=1,
+                 highlightbackground=CARD_BORDER
+                 ).pack(side="left", padx=(6, 0), ipady=4, ipadx=4)
+        tk.Label(ard_f, text="Ejemplos: COM3, COM6, /dev/ttyUSB0",
+                 font=("Helvetica", 8),
+                 bg=CARD, fg=TEXT_LIGHT, anchor="w").pack(fill="x", padx=16)
+        tk.Button(ard_f, text="Conectar →",
+                  command=self._launch_arduino,
+                  bg=SAFE_C, fg="white",
+                  font=("Helvetica", 10, "bold"),
+                  relief="flat", bd=0,
+                  padx=14, pady=7, cursor="hand2",
+                  activebackground="#15803D", activeforeground="white"
+                  ).pack(anchor="e", padx=16, pady=(6, 12))
+
+    def _launch_demo(self):
+        self.choice = "demo"
+        self.root.destroy()
+
+    def _launch_arduino(self):
+        self.port   = self.port_var.get().strip() or "COM6"
+        self.choice = "arduino"
+        self.root.destroy()
+
+
+# ─────────────────────────────────────────────────────────────────
+# Entry point
+# ─────────────────────────────────────────────────────────────────
+def main():
+    splash = tk.Tk()
+    launch = LaunchScreen(splash)
+    splash.mainloop()
+
+    if launch.choice is None:
+        return
+
+    root = tk.Tk()
+    demo = (launch.choice == "demo")
+    port = launch.port
+    app  = GasGuardianApp(root, port, demo=demo)
+    root.protocol("WM_DELETE_WINDOW", app._quit)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
