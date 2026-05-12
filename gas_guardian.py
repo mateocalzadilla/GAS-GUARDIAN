@@ -413,3 +413,133 @@ class GasGuardianApp:
                                          font=("Helvetica", 9),
                                          bg=CARD, fg=TEXT_LIGHT)
         self.lbl_no_incidents.pack()
+
+    # ── Reloj ─────────────────────────────────────────────────────
+    def _tick_clock(self):
+        now = datetime.now()
+        DAYS_ES = ["Lunes", "Martes", "Miércoles",
+                   "Jueves", "Viernes", "Sábado", "Domingo"]
+        MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo",
+                     "junio", "julio", "agosto", "septiembre",
+                     "octubre", "noviembre", "diciembre"]
+        day_name = DAYS_ES[now.weekday()]
+        month    = MONTHS_ES[now.month - 1]
+        self.lbl_time.config(text=now.strftime("%H:%M:%S"))
+        self.lbl_date.config(
+            text=f"{day_name}, {now.day} de {month} de {now.year}"
+        )
+        self.root.after(1000, self._tick_clock)
+
+    # ── Hilo lector ───────────────────────────────────────────────
+    def _start_reader(self):
+        target = demo_reader if self.demo else serial_reader
+        args   = (self.stop_event,) if self.demo else (self.port, self.stop_event)
+        t = threading.Thread(target=target, args=args, daemon=True)
+        t.start()
+
+    # ── Polling de cola ───────────────────────────────────────────
+    def _poll_queue(self):
+        try:
+            while True:
+                raw = data_queue.get_nowait()
+                if isinstance(raw, str) and raw.startswith("ERROR:"):
+                    messagebox.showerror("Error de conexión", raw[6:])
+                    break
+                record = parse_line(raw)
+                if record:
+                    self._process_record(record)
+        except queue.Empty:
+            pass
+        self.root.after(200, self._poll_queue)
+
+    # ── Procesar muestra ──────────────────────────────────────────
+    def _process_record(self, rec: dict):
+        global danger_count, incidents
+
+        ppm = rec["CO_PPM"]
+        co_history.append(ppm)
+        co_roll.append(ppm)
+        ts_history.append(rec["timestamp"])
+        avg = sum(co_roll) / len(co_roll)
+
+        alarm   = rec["ALARM"]
+        status  = alarm_label(alarm)
+        color   = alarm_color(alarm)
+
+        if alarm >= 2:
+            self.danger_count += 1
+        else:
+            self.danger_count = 0
+            self.alert_shown  = False
+
+        # Tarjeta CO
+        self.co_card.config(text=f"{ppm:.1f}", fg=color)
+
+        # Otras métricas
+        self.temp_card.config(text=f"{rec['TEMP_DHT']:.1f}")
+        self.hum_card.config(text=f"{rec['HUM_DHT']:.0f}")
+        self.motion_card.config(
+            text="Sí" if rec["MOTION"] else "No",
+            fg=WARN_C if rec["MOTION"] else TEXT_MID
+        )
+
+        # Panel de estado
+        STATUS_META = {
+            "SAFE":       ("✅", "SEGURO",     "Aire en buen estado"),
+            "WARNING":    ("⚠️",  "ALERTA",     f"CO elevado: {ppm:.0f} ppm\nVentila el ambiente"),
+            "DANGER":     ("🚨", "PELIGRO",    f"CO alto: {ppm:.0f} ppm\nSal del lugar ahora"),
+            "ESCALATION": ("💀", "EMERGENCIA", f"CO crítico prolongado\nLlama al 112 ahora"),
+        }
+        icon, main_text, sub_text = STATUS_META[status]
+        self.lbl_status_icon.config(text=icon, bg=color)
+        self.lbl_status_main.config(text=main_text, bg=color)
+        self.lbl_status_sub.config(text=sub_text, bg=color)
+        self.status_card.config(bg=color)
+        self.lbl_co_status.config(text=f"● {status}", fg=color)
+
+        # Incidentes
+        if alarm >= 2 and self.danger_count == 1:
+            ts_str = rec["timestamp"].strftime("%H:%M:%S")
+            lat, lon = rec["LAT"], rec["LON"]
+            loc = f"{lat:.5f}, {lon:.5f}" if lat != 0.0 else "sin GPS"
+            msg = f"{ts_str}  |  {status}  |  {ppm:.1f} ppm  |  {loc}"
+            incidents.append({
+                "timestamp": ts_str,
+                "ppm": ppm, "status": status,
+                "lat": lat, "lon": lon
+            })
+            self.incident_list.insert(tk.END, msg)
+            self.incident_list.see(tk.END)
+            self.lbl_no_incidents.pack_forget()
+
+        if alarm == 3 and not self.alert_shown:
+            self.alert_shown = True
+            self._show_emergency(auto=True)
+
+        # Gráfica
+        xs = list(range(len(co_history)))
+        self.line_raw.set_data(xs, list(co_history))
+        offset = len(co_history) - len(co_roll)
+        avg_xs = list(range(offset, offset + len(co_roll)))
+        self.line_avg.set_data(avg_xs, list(co_roll))
+        self.ax.set_xlim(max(0, len(co_history) - PLOT_WINDOW), len(co_history) + 1)
+        top_val = max(CO_DANGER_PPM + 50, max(co_history) + 20) if co_history else 300
+        self.ax.set_ylim(0, top_val)
+        bg_color = {
+            "SAFE":       "#F9FAFB",
+            "WARNING":    "#FFFBEB",
+            "DANGER":     "#FEF2F2",
+            "ESCALATION": "#F5F3FF",
+        }.get(status, "#F9FAFB")
+        self.ax.set_facecolor(bg_color)
+        self.canvas_fig.draw_idle()
+
+        # Log CSV
+        if self.logging_active and self.csv_writer:
+            self.csv_writer.writerow({
+                **rec,
+                "timestamp": rec["timestamp"].isoformat(timespec="seconds"),
+                "CO_AVG_PPM": f"{avg:.1f}",
+                "STATUS": status
+            })
+            self.csv_file.flush()
