@@ -264,3 +264,152 @@ class GasGuardianApp:
                  bg=CARD, fg=TEXT_LIGHT).pack(pady=(0, 10))
 
         return lbl_val
+
+    def _build_chart_and_status(self):
+        """Builds the live CO chart, status panel, action buttons, and incident log."""
+        root = self.root
+
+        # ── Fila central: gráfica + panel de estado ───────────────
+        mid = tk.Frame(root, bg=BG)
+        mid.pack(fill="both", expand=True, padx=24, pady=(0, 8))
+        mid.columnconfigure(0, weight=3)
+        mid.columnconfigure(1, weight=1)
+        mid.rowconfigure(0, weight=1)
+
+        # Gráfica CO
+        graph_outer = tk.Frame(mid, bg=CARD, bd=0, highlightthickness=1,
+                               highlightbackground=CARD_BORDER)
+        graph_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+
+        graph_header = tk.Frame(graph_outer, bg=CARD, pady=8)
+        graph_header.pack(fill="x", padx=14)
+        tk.Label(graph_header, text="Nivel de CO — últimos 5 minutos",
+                 font=("Helvetica", 11, "bold"),
+                 bg=CARD, fg=TEXT_DARK).pack(side="left")
+        self.lbl_co_status = tk.Label(graph_header, text="● SEGURO",
+                                      font=("Helvetica", 11, "bold"),
+                                      bg=CARD, fg=SAFE_C)
+        self.lbl_co_status.pack(side="right")
+
+        fig, self.ax = plt.subplots(figsize=(6, 2.8))
+        fig.patch.set_facecolor(CARD)
+        self.ax.set_facecolor("#F9FAFB")
+        self.ax.spines["top"].set_visible(False)
+        self.ax.spines["right"].set_visible(False)
+        self.ax.spines["left"].set_color(CARD_BORDER)
+        self.ax.spines["bottom"].set_color(CARD_BORDER)
+        self.ax.tick_params(colors=TEXT_LIGHT, labelsize=8)
+        self.ax.set_ylabel("ppm CO", color=TEXT_MID, fontsize=8)
+
+        self.line_raw, = self.ax.plot([], [], color=ACCENT,
+                                      lw=1.5, alpha=0.6, label="CO raw")
+        self.line_avg, = self.ax.plot([], [], color=TEXT_DARK,
+                                      lw=2.0, label="Media 60 s")
+        self.ax.axhline(CO_WARNING_PPM, color=WARN_C, ls="--",
+                        lw=1.0, alpha=0.7, label=f"Alerta {CO_WARNING_PPM} ppm")
+        self.ax.axhline(CO_DANGER_PPM,  color=DANG_C, ls="--",
+                        lw=1.0, alpha=0.7, label=f"Peligro {CO_DANGER_PPM} ppm")
+        self.ax.legend(fontsize=7, framealpha=0.6, loc="upper left")
+        fig.tight_layout(pad=1.4)
+
+        self.canvas_fig = FigureCanvasTkAgg(fig, master=graph_outer)
+        self.canvas_fig.get_tk_widget().pack(fill="both", expand=True,
+                                             padx=8, pady=(0, 8))
+        self.fig = fig
+
+        # Panel derecho — estado + acciones
+        right = tk.Frame(mid, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.rowconfigure(0, weight=1)
+        right.rowconfigure(1, weight=0)
+
+        self.status_card = tk.Frame(right, bg=SAFE_C, bd=0)
+        self.status_card.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+
+        self.lbl_status_icon = tk.Label(self.status_card, text="✅",
+                                        font=("Helvetica", 40),
+                                        bg=SAFE_C, fg="white")
+        self.lbl_status_icon.pack(expand=True, pady=(20, 4))
+
+        self.lbl_status_main = tk.Label(self.status_card, text="SEGURO",
+                                        font=("Helvetica", 20, "bold"),
+                                        bg=SAFE_C, fg="white")
+        self.lbl_status_main.pack()
+
+        self.lbl_status_sub = tk.Label(self.status_card,
+                                       text="Aire en buen estado",
+                                       font=("Helvetica", 10),
+                                       bg=SAFE_C, fg="white",
+                                       wraplength=160, justify="center")
+        self.lbl_status_sub.pack(pady=(4, 20))
+
+        # Botones de acción
+        actions = tk.Frame(right, bg=BG)
+        actions.grid(row=1, column=0, sticky="ew")
+
+        self.log_btn = tk.Button(actions,
+                                 text="⏺  Iniciar registro",
+                                 command=self._toggle_logging,
+                                 bg=ACCENT, fg="white",
+                                 font=("Helvetica", 10, "bold"),
+                                 relief="flat", bd=0,
+                                 padx=12, pady=9, cursor="hand2",
+                                 activebackground="#1D4ED8",
+                                 activeforeground="white")
+        self.log_btn.pack(fill="x", pady=(0, 6))
+
+        tk.Button(actions,
+                  text="📋  Exportar incidentes",
+                  command=self._export_csv,
+                  bg=CARD, fg=TEXT_DARK,
+                  font=("Helvetica", 10),
+                  relief="flat", bd=0,
+                  highlightthickness=1,
+                  highlightbackground=CARD_BORDER,
+                  padx=12, pady=8, cursor="hand2"
+                  ).pack(fill="x", pady=(0, 6))
+
+        tk.Button(actions,
+                  text="🚨  Llamar emergencias",
+                  command=self._show_emergency,
+                  bg="#FEF2F2", fg=DANG_C,
+                  font=("Helvetica", 10, "bold"),
+                  relief="flat", bd=0,
+                  highlightthickness=1,
+                  highlightbackground=DANG_C,
+                  padx=12, pady=8, cursor="hand2"
+                  ).pack(fill="x", pady=(0, 6))
+
+        # ── Barra inferior — log de incidentes ───────────────────
+        bot = tk.Frame(root, bg=CARD, bd=0,
+                       highlightthickness=1, highlightbackground=CARD_BORDER)
+        bot.pack(fill="x", padx=24, pady=(0, 16))
+
+        bot_header = tk.Frame(bot, bg=CARD, pady=6)
+        bot_header.pack(fill="x", padx=12)
+        tk.Label(bot_header, text="Registro de incidentes",
+                 font=("Helvetica", 10, "bold"),
+                 bg=CARD, fg=TEXT_DARK).pack(side="left")
+
+        log_inner = tk.Frame(bot, bg=CARD)
+        log_inner.pack(fill="x", padx=12, pady=(0, 8))
+
+        sb = tk.Scrollbar(log_inner, orient="vertical")
+        sb.pack(side="right", fill="y")
+        self.incident_list = tk.Listbox(
+            log_inner, yscrollcommand=sb.set,
+            bg=CARD, fg=TEXT_MID,
+            font=("Courier", 8),
+            height=3,
+            selectmode="none",
+            relief="flat", bd=0,
+            highlightthickness=0,
+        )
+        self.incident_list.pack(fill="x", expand=True)
+        sb.config(command=self.incident_list.yview)
+
+        self.lbl_no_incidents = tk.Label(log_inner,
+                                         text="Sin incidentes registrados.",
+                                         font=("Helvetica", 9),
+                                         bg=CARD, fg=TEXT_LIGHT)
+        self.lbl_no_incidents.pack()
