@@ -152,3 +152,115 @@ def rounded_rect(canvas, x1, y1, x2, y2, r=16, **kwargs):
         x1+r, y1,
     ]
     return canvas.create_polygon(pts, smooth=True, **kwargs)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Aplicación principal
+# ─────────────────────────────────────────────────────────────────
+class GasGuardianApp:
+    def __init__(self, root: tk.Tk, port: str, demo: bool = False):
+        self.root       = root
+        self.port       = port
+        self.demo       = demo
+        self.stop_event = threading.Event()
+        self.logging_active  = False
+        self.csv_writer      = None
+        self.csv_file        = None
+        self.danger_count    = 0
+        self.alert_shown     = False
+        self.emergency_win   = None
+
+        root.title("Gas Guardian")
+        root.configure(bg=BG)
+        root.geometry("1100x680")
+        root.resizable(True, True)
+        root.minsize(900, 580)
+
+        self._build_ui()
+
+    # ── Construcción de UI ────────────────────────────────────────
+    def _build_ui(self):
+        root = self.root
+
+        # ── Barra superior ───────────────────────────────────────
+        top = tk.Frame(root, bg=BG, pady=0)
+        top.pack(fill="x", padx=24, pady=(18, 0))
+
+        logo_f = tk.Frame(top, bg=BG)
+        logo_f.pack(side="left")
+        tk.Label(logo_f, text="Gas Guardian",
+                 font=("Helvetica", 22, "bold"),
+                 bg=BG, fg=TEXT_DARK).pack(side="left")
+        tk.Label(logo_f, text="  Monitor de calidad del aire",
+                 font=("Helvetica", 12),
+                 bg=BG, fg=TEXT_MID).pack(side="left", padx=(4, 0), pady=(6, 0))
+
+        clock_f = tk.Frame(top, bg=BG)
+        clock_f.pack(side="right")
+        self.lbl_time = tk.Label(clock_f, text="",
+                                 font=("Helvetica", 28, "bold"),
+                                 bg=BG, fg=TEXT_DARK)
+        self.lbl_time.pack(anchor="e")
+        self.lbl_date = tk.Label(clock_f, text="",
+                                 font=("Helvetica", 12),
+                                 bg=BG, fg=TEXT_MID)
+        self.lbl_date.pack(anchor="e")
+
+        tk.Frame(root, bg=CARD_BORDER, height=1).pack(fill="x", padx=24, pady=(12, 0))
+
+        # ── Fila de tarjetas métricas ─────────────────────────────
+        metrics = tk.Frame(root, bg=BG)
+        metrics.pack(fill="x", padx=24, pady=14)
+        metrics.columnconfigure((0, 1, 2, 3), weight=1, uniform="col")
+
+        self.co_card = self._metric_card(
+            metrics, row=0, col=0,
+            label="Monóxido de Carbono", sublabel="ppm en el ambiente",
+            value="—", unit="ppm", icon="💨", accent=SAFE_C
+        )
+        self.temp_card = self._metric_card(
+            metrics, row=0, col=1,
+            label="Temperatura", sublabel="sensor DHT11",
+            value="—", unit="°C", icon="🌡", accent=ACCENT
+        )
+        self.hum_card = self._metric_card(
+            metrics, row=0, col=2,
+            label="Humedad", sublabel="sensor DHT11",
+            value="—", unit="%", icon="💧", accent=ACCENT
+        )
+        self.motion_card = self._metric_card(
+            metrics, row=0, col=3,
+            label="Presencia", sublabel="sensor PIR",
+            value="—", unit="", icon="🚶", accent=ACCENT
+        )
+
+    # ── Tarjeta de métrica ────────────────────────────────────────
+    def _metric_card(self, parent, row, col, label, sublabel,
+                     value, unit, icon, accent):
+        outer = tk.Frame(parent, bg=CARD, bd=0,
+                         highlightthickness=1,
+                         highlightbackground=CARD_BORDER)
+        outer.grid(row=row, column=col, sticky="nsew",
+                   padx=(0, 10) if col < 3 else 0, pady=0, ipady=8)
+
+        tk.Label(outer, text=icon, font=("Helvetica", 20),
+                 bg=CARD, fg=accent).pack(pady=(12, 2))
+
+        lbl_val = tk.Label(outer, text=value,
+                           font=("Helvetica", 28, "bold"),
+                           bg=CARD, fg=TEXT_DARK)
+        lbl_val.pack()
+
+        tk.Label(outer, text=unit,
+                 font=("Helvetica", 10),
+                 bg=CARD, fg=TEXT_MID).pack()
+
+        tk.Label(outer, text=label,
+                 font=("Helvetica", 9, "bold"),
+                 bg=CARD, fg=TEXT_DARK).pack(pady=(6, 0))
+
+        tk.Label(outer, text=sublabel,
+                 font=("Helvetica", 8),
+                 bg=CARD, fg=TEXT_LIGHT).pack(pady=(0, 10))
+
+        return lbl_val
